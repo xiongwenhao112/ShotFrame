@@ -4,11 +4,13 @@ import argparse
 import os
 import sys
 
+from PIL import Image
 from . import __version__
 from .core import (BACKDROPS, FRAMES, IMAGE_EXTS, LEGACY_PRESETS, FrameStyle,
                    process_image_file)
 from .docx_frame import process_docx
 from .md_frame import process_markdown
+from .merge import ALIGNS, BG_PRESETS, LAYOUTS, MergeStyle, merge_files
 
 
 def collect_inputs(paths, recursive=False):
@@ -84,6 +86,35 @@ def list_styles():
     print("背景 (--bg):")
     for k, v in BACKDROPS.items():
         print("  %-12s %s" % (k, v["name"]))
+    print("合并排版 (--merge-layout):")
+    for k, v in LAYOUTS.items():
+        print("  %-12s %s" % (k, v["name"]))
+    print("合并背景 (--merge-bg):")
+    for k, v in BG_PRESETS.items():
+        print("  %-12s %s" % (k, v["name"]))
+    print("  %-12s 任意颜色，如 #F1F2F6" % "#RRGGBB")
+
+
+def build_merge_style(args):
+    bg = args.merge_bg
+    if bg not in BG_PRESETS:
+        # 允许 #RRGGBB，交给 merge.bg_color 解析；非法值回落纯白
+        s = bg.lstrip("#")
+        if not (len(s) == 6 and all(c in "0123456789abcdefABCDEF" for c in s)):
+            print("提示: --merge-bg %s 无法识别，改用 white" % bg)
+            bg = "white"
+    return MergeStyle(
+        layout=args.merge_layout,
+        cols=max(1, args.merge_cols),
+        gap=max(0, args.merge_gap),
+        pad=max(0, args.merge_pad),
+        bg=bg,
+        align=args.merge_align,
+        radius=max(0, args.merge_radius),
+        max_width=max(0, args.merge_max_width),
+        unify=args.merge_unify,
+        frame_style=build_style(args) if args.merge_frame else None,
+    )
 
 
 def main(argv=None):
@@ -127,6 +158,34 @@ def main(argv=None):
                         help="小于该高度跳过，默认100")
     parser.add_argument("--list-styles", action="store_true",
                         help="列出全部窗口样式与背景后退出")
+
+    mg = parser.add_argument_group("合并（把多张图片拼成一张）")
+    mg.add_argument("--merge", action="store_true",
+                    help="把找到的所有图片按参数顺序合并成一张，而不是逐张加框")
+    mg.add_argument("--merge-layout", default="vertical", choices=list(LAYOUTS),
+                    help="合并排版，默认 vertical")
+    mg.add_argument("--merge-cols", type=int, default=2,
+                    help="宫格列数（仅 --merge-layout grid），默认 2")
+    mg.add_argument("--merge-gap", type=int, default=16,
+                    help="图与图之间的间距，默认 16")
+    mg.add_argument("--merge-pad", type=int, default=24,
+                    help="画布外边距，默认 24")
+    mg.add_argument("--merge-bg", default="white",
+                    help="合并背景：white / gray / dark / transparent "
+                         "或 #RRGGBB，默认 white")
+    mg.add_argument("--merge-align", default="center", choices=list(ALIGNS),
+                    help="对齐方式，默认 center")
+    mg.add_argument("--merge-radius", type=int, default=0,
+                    help="每张图的圆角 0-24，默认 0")
+    mg.add_argument("--merge-max-width", type=int, default=0,
+                    help="成图最大宽度，0 表示不限制")
+    mg.add_argument("--merge-unify", action="store_true",
+                    help="纵向统一宽度 / 横向统一高度")
+    mg.add_argument("--merge-frame", action="store_true",
+                    help="先按当前样式逐张加框，再拼接")
+    mg.add_argument("--merge-out", default=None,
+                    help="合并结果文件路径，默认首张图片旁的 合并/ 文件夹")
+
     parser.add_argument("--version", action="version",
                         version="ShotFrame " + __version__)
     args = parser.parse_args(argv)
@@ -139,8 +198,28 @@ def main(argv=None):
         print("需要至少一个 图片 / 文件夹 / docx 路径，或用 --list-styles 查看样式。")
         return 1
 
-    style = build_style(args)
     images, docs = collect_inputs(args.paths, args.recursive)
+
+    if args.merge:
+        if docs:
+            print("合并模式只处理图片，已忽略 %d 个文稿。" % len(docs))
+        if not images:
+            print("没有找到可合并的图片。")
+            return 1
+        print("合并 %d 张图片（%s）…" % (
+            len(images), LAYOUTS[args.merge_layout]["name"]))
+        try:
+            dst = merge_files(images, args.merge_out, build_merge_style(args),
+                              out_dir=args.out)
+        except (OSError, ValueError) as e:
+            print("合并失败: %r" % (e,))
+            return 1
+        with Image.open(dst) as im:
+            size = im.size
+        print("完成: %s（%d×%d）" % (dst, size[0], size[1]))
+        return 0
+
+    style = build_style(args)
     if not images and not docs:
         print("没有找到可处理的图片或 docx。")
         return 1

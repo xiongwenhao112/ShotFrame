@@ -1,7 +1,7 @@
 # ShotFrame · 截图加框
 
 <p align="left">
-  <img src="https://img.shields.io/badge/version-0.7.0-2468C2" alt="version">
+  <img src="https://img.shields.io/badge/version-0.8.0-2468C2" alt="version">
   <img src="https://img.shields.io/github/license/xiongwenhao112/ShotFrame?color=1E7E45" alt="license">
   <img src="https://img.shields.io/badge/platform-Windows-informational" alt="platform">
   <img src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white" alt="python">
@@ -28,6 +28,7 @@ ShotFrame 给截图穿上「窗口卡片」——背景衬托、窗口栏、圆�
 1. 到 [Releases](../../releases) 下载 `ShotFrame-vX.X.X.exe`，双击打开（免安装）
 2. 截图后按 **Ctrl+V**，或把 图片 / 文件夹 / docx / Markdown 拖进队列
 3. 点「开始处理」，按 **Ctrl+C** 拿走结果，去公众号编辑器直接粘贴
+4. 想拼图就点「合并图片」——队列里的多张图合成一张长图 / 宫格 / 对比图
 
 ![软件界面：左侧样式设置 + 实时预览 + 文件队列](assets/screenshot-gui.png)
 
@@ -47,6 +48,26 @@ ShotFrame 给截图穿上「窗口卡片」——背景衬托、窗口栏、圆�
 ![Mac 窗口框 + 落日渐变 + 水印](assets/real-more.png)
 
 </details>
+
+## 多图合并
+
+一次写了三步操作，截了三张图？拼成一张长图，比并排贴三张清楚得多。
+
+![四张不同窗口框的截图拼成 2×2 宫格](assets/merge-demo.png)
+
+队列里有两张以上图片时，工具栏「合并图片」亮起，点开就是这一套：
+
+- **排版**：纵向堆叠（公众号长图）/ 横向并排（改前改后对比）/ 宫格（多列对照）
+- **间距 / 外边距 / 圆角**：0-64 / 0-80 / 0-24，随手拖
+- **背景**：纯白 / 浅灰 / 深空 / **透明**（要压在彩色底上就选透明）/ 自定义取色
+- **成图最大宽度**：超了自动等比缩小，1080 不撑破公众号版心
+- **统一宽度 / 高度**：几张截图宽度不一，先拉齐再拼，边缘才齐整
+- **先按当前样式加框**：勾上就是「多张加框截图拼成一张」，加框和合并一步到位
+
+按队列顺序排列（宫格按行从左到右填充），结果是 PNG，落在首张图片旁的「合并」文件夹；
+点「复制结果」直接进剪贴板，点「打开输出位置」去看文件。原图永远不动。
+
+![合并图片对话框：排版、列数、间距、外边距、圆角、背景、对齐、最大宽度](assets/screenshot-merge.png)
 
 ## 为写作者设计的工作流
 
@@ -71,6 +92,19 @@ ShotFrame.exe 我的文章.md --bg-color "#FF5E62,#FFC371" --watermark "公众�
 ShotFrame.exe --list-styles
 ```
 
+合并（`--merge` 把找到的图片按顺序拼成一张，而不是逐张加框）：
+
+```bash
+ShotFrame.exe 图1.png 图2.png 图3.png --merge --merge-gap 20
+ShotFrame.exe 截图文件夹 --merge --merge-layout grid --merge-cols 2 --merge-bg "#F1F2F6"
+ShotFrame.exe 改前.png 改后.png --merge --merge-layout horizontal --merge-bg transparent
+ShotFrame.exe 图1.png 图2.png --merge --merge-frame --frame browser --bg grad-violet
+ShotFrame.exe 图1.png 图2.png --merge --merge-unify --merge-max-width 1080 --merge-out 对比长图.png
+```
+
+排版三选一：`vertical`（默认）/ `horizontal` / `grid`，宫格用 `--merge-cols` 定列数；
+背景支持 `white`、`gray`、`dark`、`transparent` 与 `#RRGGBB`。
+
 exe 为无控制台打包，重度命令行用户建议直接跑源码。
 
 ## 从源码运行
@@ -81,6 +115,8 @@ cd ShotFrame
 pip install pillow python-docx tkinterdnd2 customtkinter
 python main.py            # 图形界面
 python test_matrix.py     # 回归测试（素材自动生成，克隆即可跑）
+python test_merge.py      # 合并功能回归
+python test_merge_gui.py  # 合并对话框端到端
 ```
 
 打包 exe：`pip install pyinstaller` 后运行 `build.bat`。
@@ -96,6 +132,8 @@ python test_matrix.py     # 回归测试（素材自动生成，克隆即可跑�
 ## 原理与设计
 
 一张卡片 = 背景画布（纯色/对角渐变）+ 投影 + 窗口（标题栏 + 截图本体）+ 描边，纯 Pillow 绘制，无外部素材。视觉语言参考 ray.so、screenshot.rocks、CleanShot X 与 Windows 11 Fluent。核心在 `shotframe/core.py`，加一种样式只需在 `FRAMES` / `BACKDROPS` 添一项再写一个小绘制函数；docx 与 Markdown 处理分别在 `docx_frame.py` / `md_frame.py`。
+
+合并是一个独立的排版引擎 `shotframe/merge.py`：先按 `layout` 把图片切成行，量出每列最大宽度、每行最大高度，再算出画布并逐格居中贴图——所以宽度不一的截图也能对得齐。它只做缩放与排版，加框是它的一个可选前置步骤，因此「加框 + 合并」不会二次重采样两次。
 
 ## License
 

@@ -18,6 +18,7 @@ from .core import (BACKDROPS, FRAMES, IMAGE_EXTS, PAD_NAMES, FrameStyle,
 from .clipboard_out import copy_image_to_clipboard
 from .docx_frame import process_docx
 from .md_frame import process_markdown
+from .merge import ALIGNS, BG_PRESETS, LAYOUTS, MergeStyle, merge_files
 
 try:
     import customtkinter as ctk
@@ -62,6 +63,18 @@ CUSTOM_GRAD = "自定义渐变"
 BACKDROP_NAMES = [v["name"] for v in BACKDROPS.values()] + [CUSTOM_SOLID,
                                                             CUSTOM_GRAD]
 BACKDROP_BY_NAME = {v["name"]: k for k, v in BACKDROPS.items()}
+
+# 合并对话框的中文名 <-> 内部键
+LAYOUT_NAMES = [LAYOUTS[k]["name"] for k in ("vertical", "horizontal", "grid")]
+LAYOUT_BY_NAME = {v["name"]: k for k, v in LAYOUTS.items()}
+ALIGN_NAMES = [ALIGNS[k]["name"] for k in ("center", "start")]
+ALIGN_BY_NAME = {v["name"]: k for k, v in ALIGNS.items()}
+MERGE_BG_CUSTOM = "自定义色"
+MERGE_BG_NAMES = [BG_PRESETS[k]["name"] for k in
+                  ("white", "gray", "dark", "transparent")] + [MERGE_BG_CUSTOM]
+MERGE_BG_BY_NAME = {v["name"]: k for k, v in BG_PRESETS.items()}
+MERGE_BG_BY_NAME[MERGE_BG_CUSTOM] = "custom"
+MERGE_MAXW = ["不限制", "1080", "1200", "1600", "2000"]
 
 
 def load_config():
@@ -279,6 +292,10 @@ class App:
             side="left", padx=2, pady=6)
         self._tool_btn(bar, "粘贴截图", self._do_paste, width=76).pack(
             side="left", padx=2, pady=6)
+        self.merge_btn = self._tool_btn(bar, "合并图片",
+                                        self.open_merge_dialog, width=76)
+        self.merge_btn.pack(side="left", padx=2, pady=6)
+        self.merge_btn.configure(state="disabled")
         self.clear_btn = self._tool_btn(bar, "清空列表", self.clear_queue,
                                         width=76)
         self.clear_btn.pack(side="left", padx=2, pady=6)
@@ -552,7 +569,8 @@ class App:
         self.empty_hint = ctk.CTkLabel(
             self.queue_list,
             text="将 图片 / 文件夹 / docx / md 拖入此处\n"
-                 "Ctrl+V 可直接粘贴剪贴板里的截图",
+                 "Ctrl+V 可直接粘贴剪贴板里的截图\n"
+                 "两张以上图片可点「合并图片」拼成一张",
             text_color="#9AA1AD", font=self.f12)
         self.empty_hint.pack(pady=22)
 
@@ -832,6 +850,17 @@ class App:
             "已复制 %s（%dx%d）到剪贴板，直接去粘贴吧。"
             % (os.path.basename(target), im.width, im.height))
 
+    def open_merge_dialog(self):
+        """打开「合并图片」对话框：把队列里的多张图片拼成一张。"""
+        if self.busy:
+            self.status_var.set("处理中，稍后再合并。")
+            return
+        items = [it for it in self.queue if it.kind == "image"]
+        if len(items) < 2:
+            self.status_var.set("合并至少需要两张图片，先把图片加入队列。")
+            return
+        MergeDialog(self, items)
+
     def _do_paste(self):
         if self.busy:
             self.status_var.set("处理中，稍后再粘贴。")
@@ -1007,6 +1036,13 @@ class App:
             self.empty_hint.pack_forget()
         self.go_btn.configure(
             state="normal" if (n and not self.busy) else "disabled")
+        if hasattr(self, "merge_btn"):
+            self.merge_btn.configure(
+                state="normal" if (self._image_count() >= 2 and not self.busy)
+                else "disabled")
+
+    def _image_count(self):
+        return sum(1 for it in self.queue if it.kind == "image")
 
     def _set_item_status(self, item, status, color=TEXT_SUB, note=""):
         def _do():
@@ -1022,13 +1058,18 @@ class App:
         if self.busy or not self.queue:
             return
         style = self.current_style()
-        out_dir = self.out_dir if (self.out_mode.get() == "自定义目录"
-                                   and self.out_dir) else None
+        out_dir = self.current_out_dir()
         self.stop_flag = False
         self.set_busy(True)
         threading.Thread(target=self.work,
                          args=(list(self.queue), style, out_dir),
                          daemon=True).start()
+
+    def current_out_dir(self):
+        """自定义输出目录（未选或选「同目录」时返回 None）。"""
+        if self.out_mode.get() == "自定义目录" and self.out_dir:
+            return self.out_dir
+        return None
 
     def stop_processing(self):
         self.stop_flag = True
@@ -1042,6 +1083,10 @@ class App:
                 text="处理中…" if busy else "开始处理")
             self.stop_btn.configure(state="normal" if busy else "disabled")
             self.clear_btn.configure(state="disabled" if busy else "normal")
+            if hasattr(self, "merge_btn"):
+                self.merge_btn.configure(
+                    state="normal" if (not busy and self._image_count() >= 2)
+                    else "disabled")
             if not busy and self.last_output:
                 self.open_btn.configure(state="normal")
             if not busy and self.last_image_out:
@@ -1141,7 +1186,8 @@ class App:
         ctk.CTkLabel(
             win, font=self.f11, text_color=TEXT_SUB, justify="center",
             text="给公众号 / 知乎 / 博客作者的截图美化工具\n"
-                 "5 种窗口框 × 预设与自定义背景 × docx/Markdown 整篇处理").pack(pady=8)
+                 "5 种窗口框 × 预设与自定义背景 × docx/Markdown 整篇处理\n"
+                 "多图合并：纵向长图 / 横向对比 / 宫格拼图").pack(pady=8)
         ctk.CTkButton(win, text="打开开源主页", font=self.f12,
                       corner_radius=R, fg_color=ACCENT,
                       hover_color=ACCENT_DARK, height=28,
@@ -1179,6 +1225,289 @@ class App:
 
     def run(self):
         self.root.mainloop()
+
+
+# ---------------------------------------------------------------- 合并对话框
+
+class MergeDialog:
+    """「合并图片」对话框：把队列里的图片按顺序拼成一张成图。"""
+
+    def __init__(self, app, items):
+        self.app = app
+        self.items = list(items)
+        self._running = False
+        self.custom_bg = (255, 255, 255)
+
+        win = ctk.CTkToplevel(app.root)
+        self.win = win
+        win.title("合并图片 · %d 张" % len(self.items))
+        win.geometry("500x742")
+        win.minsize(460, 520)
+        win.configure(fg_color=PAGE_BG)
+
+        ctk.CTkLabel(win, text="把 %d 张图片拼成一张" % len(self.items),
+                     font=app._mkfont(14, "bold"), text_color=TEXT_MAIN,
+                     anchor="w").pack(fill="x", padx=14, pady=(12, 2))
+        ctk.CTkLabel(win, text="按文件队列顺序排列，宫格排版时按行从左到右填充。",
+                     font=app.f11, text_color=TEXT_SUB, anchor="w").pack(
+            fill="x", padx=14)
+
+        # 设置项放在可滚动容器里，小屏也能上下滚，按钮始终留在底部
+        body = ctk.CTkScrollableFrame(win, fg_color=PANEL_BG, corner_radius=R,
+                                      border_width=1, border_color=BORDER,
+                                      scrollbar_button_color="#DDE1E8",
+                                      scrollbar_button_hover_color="#CFD5DE")
+        body.pack(fill="both", expand=True, padx=12, pady=10)
+
+        def caption(text, pady=(8, 3)):
+            ctk.CTkLabel(body, text=text, font=app.f11, text_color=TEXT_SUB,
+                         anchor="w").pack(fill="x", padx=10, pady=pady)
+
+        def slider(var, lo, hi, steps):
+            row = ctk.CTkFrame(body, fg_color="transparent")
+            row.pack(fill="x", padx=10)
+            val = ctk.CTkLabel(row, text=str(var.get()), font=app.f11,
+                               text_color=TEXT_MAIN, width=30, anchor="e")
+            val.pack(side="right")
+            var.trace_add("write",
+                          lambda *_: val.configure(text=str(int(var.get()))))
+            ctk.CTkSlider(row, from_=lo, to=hi, number_of_steps=steps,
+                          variable=var, height=14, corner_radius=R,
+                          button_corner_radius=R, border_width=0,
+                          progress_color=ACCENT, button_color=ACCENT,
+                          button_hover_color=ACCENT_DARK).pack(
+                side="left", fill="x", expand=True, padx=(0, 6))
+
+        # 排版
+        caption("排版")
+        self.layout_var = tk.StringVar(value=LAYOUT_NAMES[0])
+        ctk.CTkSegmentedButton(
+            body, values=LAYOUT_NAMES, variable=self.layout_var,
+            command=self._on_layout, font=app.f11, height=26,
+            corner_radius=R, border_width=1, fg_color="#E4E7EC",
+            selected_color="#CBDDF5", selected_hover_color="#BDD3F0",
+            unselected_color="#F2F3F6", unselected_hover_color="#E7EAEF",
+            text_color=TEXT_MAIN).pack(fill="x", padx=10)
+
+        # 宫格列数
+        caption("宫格列数（仅宫格排版）")
+        cols = [str(i) for i in range(2, max(2, min(6, len(self.items))) + 1)]
+        self.cols_var = tk.StringVar(value=cols[0])
+        self.cols_menu = ctk.CTkOptionMenu(
+            body, values=cols, variable=self.cols_var, font=app.f12,
+            dropdown_font=app.f12, height=26, corner_radius=R,
+            fg_color="#F2F3F6", button_color="#DDE1E8",
+            button_hover_color="#CFD5DE", text_color=TEXT_MAIN)
+        self.cols_menu.pack(fill="x", padx=10)
+
+        self.gap_var = tk.IntVar(value=16)
+        caption("图片间距")
+        slider(self.gap_var, 0, 64, 32)
+
+        self.pad_var = tk.IntVar(value=24)
+        caption("外边距")
+        slider(self.pad_var, 0, 80, 40)
+
+        self.radius_var = tk.IntVar(value=0)
+        caption("图片圆角")
+        slider(self.radius_var, 0, 24, 24)
+
+        # 背景
+        caption("背景")
+        brow = ctk.CTkFrame(body, fg_color="transparent")
+        brow.pack(fill="x", padx=10)
+        self.bg_var = tk.StringVar(value=MERGE_BG_NAMES[0])
+        ctk.CTkOptionMenu(
+            brow, values=MERGE_BG_NAMES, variable=self.bg_var,
+            command=lambda _v: self._on_bg(), font=app.f12,
+            dropdown_font=app.f12, height=26, corner_radius=R,
+            fg_color="#F2F3F6", button_color="#DDE1E8",
+            button_hover_color="#CFD5DE", text_color=TEXT_MAIN).pack(
+            side="left", fill="x", expand=True)
+        self.bg_btn = ctk.CTkButton(
+            brow, text="选色", width=64, height=26, font=app.f11,
+            corner_radius=R, border_width=1, border_color=BORDER,
+            fg_color=rgb2hex(self.custom_bg),
+            hover_color=rgb2hex(self.custom_bg),
+            text_color=contrast_text(self.custom_bg),
+            command=self._pick_bg)
+        self.bg_btn.pack(side="left", padx=(6, 0))
+
+        # 对齐
+        caption("对齐")
+        self.align_var = tk.StringVar(value=ALIGN_NAMES[0])
+        ctk.CTkSegmentedButton(
+            body, values=ALIGN_NAMES, variable=self.align_var, font=app.f11,
+            height=26, corner_radius=R, border_width=1, fg_color="#E4E7EC",
+            selected_color="#CBDDF5", selected_hover_color="#BDD3F0",
+            unselected_color="#F2F3F6", unselected_hover_color="#E7EAEF",
+            text_color=TEXT_MAIN).pack(fill="x", padx=10)
+
+        # 最大宽度
+        caption("成图最大宽度")
+        self.maxw_var = tk.StringVar(value=MERGE_MAXW[0])
+        ctk.CTkOptionMenu(
+            body, values=MERGE_MAXW, variable=self.maxw_var, font=app.f12,
+            dropdown_font=app.f12, height=26, corner_radius=R,
+            fg_color="#F2F3F6", button_color="#DDE1E8",
+            button_hover_color="#CFD5DE", text_color=TEXT_MAIN).pack(
+            fill="x", padx=10)
+
+        self.unify_var = tk.BooleanVar(value=False)
+        self.unify_box = ctk.CTkCheckBox(
+            body, text="统一宽度", variable=self.unify_var, font=app.f12,
+            checkbox_width=16, checkbox_height=16, corner_radius=R,
+            border_width=1, border_color="#9AA1AD", fg_color=ACCENT,
+            hover_color=ACCENT_DARK)
+        self.unify_box.pack(anchor="w", padx=10, pady=(10, 0))
+
+        self.frame_var = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            body, text="先按当前样式给每张图加框，再拼接",
+            variable=self.frame_var, font=app.f12, checkbox_width=16,
+            checkbox_height=16, corner_radius=R, border_width=1,
+            border_color="#9AA1AD", fg_color=ACCENT,
+            hover_color=ACCENT_DARK).pack(anchor="w", padx=10,
+                                          pady=(6, 10))
+
+        # 底部操作
+        bar = ctk.CTkFrame(win, fg_color="transparent")
+        bar.pack(fill="x", padx=12, pady=(0, 12))
+        self.go_btn = ctk.CTkButton(
+            bar, text="开始合并", font=app.f12, height=30, width=88,
+            corner_radius=R, fg_color=ACCENT, hover_color=ACCENT_DARK,
+            text_color="#FFFFFF", command=self.start)
+        self.go_btn.pack(side="right", padx=(6, 0))
+        ctk.CTkButton(
+            bar, text="关闭", font=app.f12, height=30, width=64,
+            corner_radius=R, fg_color="#EEF0F6", text_color=TEXT_MAIN,
+            hover_color="#E2E4EE", command=self.close).pack(side="right")
+        self.status = ctk.CTkLabel(bar, text="", font=app.f11,
+                                   text_color=TEXT_SUB, anchor="w")
+        self.status.pack(side="left", fill="x", expand=True)
+
+        self._on_layout()
+        self._on_bg()
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        win.transient(app.root)
+        try:
+            win.grab_set()
+        except tk.TclError:
+            pass
+
+    # ---- 联动
+
+    def _on_layout(self, *_):
+        layout = LAYOUT_BY_NAME.get(self.layout_var.get(), "vertical")
+        self.cols_menu.configure(
+            state="normal" if layout == "grid" else "disabled")
+        if layout == "grid":
+            self.unify_box.configure(text="统一尺寸（宫格无需）", state="disabled")
+        else:
+            self.unify_box.configure(
+                text="统一宽度" if layout == "vertical" else "统一高度",
+                state="normal")
+
+    def _on_bg(self):
+        custom = self.bg_var.get() == MERGE_BG_CUSTOM
+        self.bg_btn.configure(state="normal" if custom else "disabled")
+
+    def _pick_bg(self):
+        rgb, _hex = colorchooser.askcolor(
+            color=rgb2hex(self.custom_bg), title="选择合并背景色",
+            parent=self.win)
+        if rgb is None:
+            return
+        self.custom_bg = tuple(int(v) for v in rgb)
+        self.bg_btn.configure(fg_color=rgb2hex(self.custom_bg),
+                              hover_color=rgb2hex(self.custom_bg),
+                              text_color=contrast_text(self.custom_bg))
+
+    # ---- 参数与执行
+
+    def collect_style(self):
+        bg = MERGE_BG_BY_NAME.get(self.bg_var.get(), "white")
+        if bg == "custom":
+            bg = self.custom_bg
+        mw = self.maxw_var.get()
+        return MergeStyle(
+            layout=LAYOUT_BY_NAME.get(self.layout_var.get(), "vertical"),
+            cols=int(self.cols_var.get()),
+            gap=int(self.gap_var.get()),
+            pad=int(self.pad_var.get()),
+            bg=bg,
+            align=ALIGN_BY_NAME.get(self.align_var.get(), "center"),
+            radius=int(self.radius_var.get()),
+            max_width=0 if mw == "不限制" else int(mw),
+            unify=bool(self.unify_var.get()),
+            frame_style=self.app.current_style() if self.frame_var.get()
+            else None,
+        )
+
+    def start(self):
+        if self._running:
+            return
+        paths = [it.path for it in self.items if os.path.exists(it.path)]
+        if len(paths) < 2:
+            self.status.configure(text="至少要有两张可读的图片。",
+                                  text_color=ERR_RED)
+            return
+        style = self.collect_style()
+        out_dir = self.app.current_out_dir()
+        self._running = True
+        self.go_btn.configure(state="disabled", text="合并中…")
+        self.status.configure(text="正在合并 %d 张图片…" % len(paths),
+                              text_color=ACCENT_DARK)
+
+        def worker():
+            try:
+                dst = merge_files(paths, None, style, out_dir=out_dir)
+                err = None
+            except Exception as e:  # noqa: BLE001
+                dst, err = None, e
+            self.app.root.after(0, lambda: self._done(dst, err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _done(self, dst, err):
+        self._running = False
+        if not self._exists():
+            return
+        self.go_btn.configure(state="normal", text="开始合并")
+        if err is not None:
+            self.status.configure(text="合并失败：%r" % (err,),
+                                  text_color=ERR_RED)
+            self.app.status_var.set("合并失败: %r" % (err,))
+            return
+        try:
+            with Image.open(dst) as im:
+                size = im.size
+        except OSError:
+            size = (0, 0)
+        self.app.last_image_out = dst
+        self.app.last_output = dst
+        self.app.copy_btn.configure(state="normal")
+        self.app.open_btn.configure(state="normal")
+        msg = "%s（%d×%d）" % (os.path.basename(dst), size[0], size[1])
+        self.status.configure(text="已生成 " + msg, text_color=OK_GREEN)
+        self.app.status_var.set(
+            "合并完成：" + msg + "，点「复制结果」或「打开输出位置」取用。")
+
+    def _exists(self):
+        try:
+            return bool(self.win.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def close(self):
+        try:
+            self.win.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
 
 
 # ---------------------------------------------------------------- 降级
